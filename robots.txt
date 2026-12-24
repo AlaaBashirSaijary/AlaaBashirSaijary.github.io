@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://alaabashirsaijary.github.io/AlaaBashirSaijary/sitemap.xml
+Sitemap: https://alaabashirsaijary.github.io/ayadati-site/sitemap.xml
+Sitemap: https://alaabashirsaijary.github.io/manhaj-hayah/sitemap.xml
