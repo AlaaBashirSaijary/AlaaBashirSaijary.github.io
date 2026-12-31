@@ -52,6 +52,10 @@ details p,details li{color:var(--ink)}
 summary{cursor:pointer;font-weight:600;min-height:32px}
 .two{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
 .muted{color:var(--soft);font-size:14px}
+.diag{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:10px;font-size:14px;color:var(--soft)}
+.lvl{display:inline-block;width:140px;height:10px;border-radius:6px;background:#0a1522;border:1px solid var(--line);overflow:hidden}
+.lvl i{display:block;height:100%;width:0;background:var(--go);transition:width .08s}
+#diag b{color:var(--ink)}
 kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:13px}
 </style>
 </head>
@@ -74,6 +78,10 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
       <button id="pipBtn" title="نافذة صغيرة بتضل فوق زوم">⧉ نافذة عائمة</button>
       <button id="minus" aria-label="تصغير الخط">أ−</button>
       <button id="plus" aria-label="تكبير الخط">أ+</button>
+    </div>
+    <div class="diag">
+      <span>مستوى الصوت الواصل:</span><span class="lvl"><i id="lvl"></i></span>
+      <span id="diag">لسا ما بلّشنا</span>
     </div>
   </section>
 
@@ -240,9 +248,14 @@ function startRec(kind) {
   const r = new SR();
   r.lang = kind === 'en' ? 'en-US' : $('arLang').value;
   r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
-  r.onresult = kind === 'en' ? onEn : onAr;
+  r.onresult = ev => { D.results++; D.lastResult = Date.now(); (kind === 'en' ? onEn : onAr)(ev); };
+  r.onaudiostart = () => { D.rec = 'شغّال وعم يسمع'; };
+  r.onspeechstart = () => { D.rec = 'سامع كلام'; };
+  r.onspeechend = () => { D.rec = 'شغّال وعم يسمع'; };
   r.onerror = e => {
+    D.err = e.error;
     if (e.error === 'no-speech' || e.error === 'aborted') return;
+    if (e.error === 'audio-capture' && D.via === 'track') { useTrack = false; D.note = 'صوت التبويب ما اشتغل مع التعرّف، رجعت للمايك'; return; }
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { st('الإذن بالمايك مرفوض. اسمحي للمايك من القفل جنب الرابط.', false); listening = false; mode = null; setBtns(); return; }
     if (e.error === 'language-not-supported' && kind === 'ar') { $('arLang').value = 'ar-SA'; st('اللهجة ما مدعومة، بدّلت لعربي (السعودية).'); return; }
     if (e.error === 'network') { st('خدمة التعرّف على الكلام ما عم توصل. تأكدي من الإنترنت.', false); return; }
@@ -253,8 +266,11 @@ function startRec(kind) {
   begin(r, kind);
 }
 function begin(r, kind) {
-  if (kind === 'en' && shareTrack && shareTrack.readyState === 'live') r.start(shareTrack);
-  else r.start();
+  if (kind === 'en' && useTrack && shareTrack && shareTrack.readyState === 'live') {
+    try { r.start(shareTrack); D.via = 'track'; return; }
+    catch (e) { useTrack = false; D.note = 'كروم ما قبل صوت التبويب مباشرة'; }
+  }
+  r.start(); D.via = 'mic';
 }
 
 // We gather his words into a chunk and translate the whole chunk each time,
@@ -344,6 +360,48 @@ function schedAr(text, ms) {
 }
 $('arText').addEventListener('input', () => { arFinal = $('arText').value; $('arIn').textContent = ''; schedAr($('arText').value, 350); });
 
+// ---------- diagnostics: audio level + what the recognizer is doing ----------
+const D = { results: 0, lastResult: 0, rec: 'واقف', err: '', note: '', via: '', started: 0, loud: 0 };
+let useTrack = true, meterCtx = null, meterNode = null, micStream = null;
+async function startMeter() {
+  try {
+    let stream;
+    if (shareTrack && shareTrack.readyState === 'live' && useTrack) stream = new MediaStream([shareTrack]);
+    else { if (!micStream) micStream = await navigator.mediaDevices.getUserMedia({ audio: true }); stream = micStream; }
+    meterCtx = meterCtx || new AudioContext();
+    if (meterCtx.state === 'suspended') await meterCtx.resume();
+    if (meterNode) try { meterNode.src.disconnect(); } catch (e) {}
+    const src = meterCtx.createMediaStreamSource(stream), an = meterCtx.createAnalyser();
+    an.fftSize = 512; src.connect(an); meterNode = { src, an, buf: new Float32Array(512) };
+  } catch (e) { D.note = 'ما قدرت اقيس مستوى الصوت'; }
+}
+function tick() {
+  if (meterNode && listening) {
+    meterNode.an.getFloatTimeDomainData(meterNode.buf);
+    let sum = 0; for (const v of meterNode.buf) sum += v * v;
+    const lvl = Math.min(100, Math.sqrt(sum / meterNode.buf.length) * 400);
+    $('lvl').style.width = lvl + '%';
+    if (lvl > 8) D.loud = Date.now();
+  } else $('lvl').style.width = '0';
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+setInterval(() => {
+  if (!listening && mode !== 'ar') { $('diag').textContent = 'واقف'; return; }
+  const since = D.lastResult ? Math.round((Date.now() - D.lastResult) / 1000) + ' ث' : 'ولا مرة';
+  const src = D.via === 'track' ? 'صوت التبويب' : 'المايك';
+  $('diag').innerHTML = 'المصدر: <b>' + src + '</b> · التعرّف: <b>' + esc(D.rec) + '</b> · آخر كلام انفهم: <b>' + since + '</b>' +
+    (cv ? ' · كروم ' + cv : '') + (D.err && D.err !== 'no-speech' ? ' · خطأ: <b>' + esc(D.err) + '</b>' : '') + (D.note ? ' · ' + esc(D.note) : '');
+  // watchdog: tab audio is arriving but Chrome understands nothing -> switch to the mic
+  const up = Date.now() - D.started;
+  if (mode === 'en' && D.via === 'track' && up > 9000 && D.results === 0 && D.loud) {
+    useTrack = false; D.note = 'كروم عندك ما عم يفهم صوت التبويب مباشرة، رجعت للمايك. شغّلي الصوت على السماعات';
+    D.started = Date.now(); startRec('en'); startMeter();
+  }
+  if (mode === 'en' && up > 9000 && D.results === 0 && !D.loud && !D.note) D.note = 'ما عم يوصل صوت. علّمي Share tab audio، أو علّي صوت السماعات';
+  if (mode === 'en' && up > 12000 && D.results === 0 && D.loud && D.via === 'mic' && !D.note) D.note = 'عم يوصل صوت بس ما عم ينفهم كلام: ممكن خدمة غوغل للكلام بطيئة أو محجوبة عندك';
+}, 1000);
+
 // ---------- buttons ----------
 function setBtns() {
   const b = $('startBtn');
@@ -374,8 +432,10 @@ $('startBtn').onclick = async () => {
   prepBuiltin();
   if ($('src').value === 'share') { if (!(await getShare())) return; }
   else if (shareStream) { shareStream.getTracks().forEach(t => t.stop()); shareStream = null; shareTrack = null; }
-  listening = true;
+  listening = true; useTrack = true;
+  Object.assign(D, { results: 0, lastResult: 0, err: '', note: '', loud: 0, started: Date.now(), rec: 'عم يبلّش' });
   startRec('en');
+  startMeter();
   st(shareTrack ? 'عم أسمع صوت الشاشة وترجم…' : 'عم أسمع من المايك وترجم…', true);
   $('arLive').textContent = 'عم أسمع… خلّيه يحكي.';
   setBtns();
