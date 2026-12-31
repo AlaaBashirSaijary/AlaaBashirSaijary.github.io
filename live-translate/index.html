@@ -173,6 +173,7 @@ $('minus').onclick = () => setFs(fs - 3);
 // ---------- translation ----------
 const built = {};   // 'en>ar' / 'ar>en' -> Translator
 let lastEngine = '';
+const memo = new Map();
 async function prepBuiltin() {
   if (!('Translator' in self)) return;
   const pairs = [['en', 'ar'], ['ar', 'en']];
@@ -198,13 +199,17 @@ async function viaMyMemory(text, s, t) {
   if (!j.responseData) throw new Error('mm');
   return j.responseData.translatedText;
 }
+// tech words people say in Arabic letters -> keep them as the English names
+const TERMS = [[/فل?اتر|فلَتر|فلتر/g,'Flutter'],[/لارافيل|لارفل/g,'Laravel'],[/ري ?أ?اكت|رياكت/g,'React'],[/نكست/g,'Next.js'],[/نود ?جي ?اس|نود/g,'Node.js'],[/ديف ?أ?وبس/g,'DevOps'],[/باك ?[اإ]ند/g,'backend'],[/فرونت ?[اإ]ند/g,'frontend'],[/داتا ?بيز/g,'database'],[/دوكر/g,'Docker'],[/كوبرنيتس/g,'Kubernetes'],[/جيت ?هب/g,'GitHub'],[/ريدس|ريديس/g,'Redis'],[/بلوك/g,'BLoC'],[/كيوبت/g,'Cubit'],[/كلين ?آركيتكتشر/g,'Clean Architecture'],[/ويب ?سوكيت/g,'WebSockets'],[/دارت/g,'Dart'],[/فايربيس/g,'Firebase'],[/أنغولار|انغولار|أنجولار/g,'Angular'],[/بايثون/g,'Python'],[/دوت ?نت/g,'.NET']];
 async function tr(text, s, t) {
   text = text.trim(); if (!text) return '';
+  if (s === 'ar') TERMS.forEach(([r, w]) => { text = text.replace(r, w); });
+  const key = s + t + text; if (memo.has(key)) return memo.get(key);
   const engines = [['غوغل', () => viaGoogle(text, s, t)]];
   if (built[s + '>' + t]) engines.push(['ترجمة كروم على الجهاز', () => built[s + '>' + t].translate(text)]);
   engines.push(['MyMemory', () => viaMyMemory(text, s, t)]);
   for (const [name, fn] of engines) {
-    try { const out = await fn(); if (out) { if (name !== lastEngine) { lastEngine = name; $('engine').textContent = 'محرك الترجمة الحالي: ' + name; } return out; } } catch (e) {}
+    try { const out = await fn(); if (out) { memo.set(key, out); if (memo.size > 300) memo.delete(memo.keys().next().value); if (name !== lastEngine) { lastEngine = name; $('engine').textContent = 'محرك الترجمة الحالي: ' + name; } return out; } } catch (e) {}
   }
   return '⚠ ما قدرت ترجم هلأ (تأكدي من الإنترنت)';
 }
@@ -223,7 +228,7 @@ $('clearBtn').onclick = () => { $('hist').innerHTML = ''; };
 
 // ---------- recognition ----------
 let rec = null, mode = null, listening = false, shareTrack = null, shareStream = null;
-let seq = 0, debounceT = 0;
+let seq = 0, debounceT = 0, lastWords = 0;
 
 function stopRec() { const r = rec; rec = null; if (r) { try { r.onend = null; r.abort(); } catch (e) {} } }
 
@@ -257,19 +262,21 @@ function onEn(e) {
     const res = e.results[i], txt = res[0].transcript;
     if (res.isFinal) finalEn(txt); else interim += txt;
   }
-  if (interim.trim()) {
-    $('enLive').textContent = interim;
+  const words = interim.trim().split(/\s+/).length;
+  if (interim.trim()) $('enLive').textContent = interim;
+  if (interim.trim() && words !== lastWords) {
+    lastWords = words;
     clearTimeout(debounceT);
     const my = ++seq;
     debounceT = setTimeout(async () => {
       const out = await tr(interim, 'en', 'ar');
       if (my === seq) { $('arLive').classList.remove('wait'); $('arLive').textContent = out; }
-    }, 250);
+    }, 350);
   }
 }
 async function finalEn(txt) {
   txt = txt.trim(); if (!txt) return;
-  const my = ++seq; clearTimeout(debounceT);
+  const my = ++seq; clearTimeout(debounceT); lastWords = 0;
   $('enLive').textContent = txt;
   const out = await tr(txt, 'en', 'ar');
   if (my === seq) { $('arLive').classList.remove('wait'); $('arLive').textContent = out; }
