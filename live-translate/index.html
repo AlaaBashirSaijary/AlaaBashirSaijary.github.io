@@ -31,7 +31,7 @@ button.big{font-size:18px;font-weight:700;padding:10px 20px}
 .live{min-height:150px}
 .ar-live{font-size:var(--fs);line-height:1.45;font-weight:700;min-height:1.5em}
 .ar-live.wait{color:var(--soft);font-weight:400;font-size:20px}
-.en-live{direction:ltr;text-align:left;color:var(--soft);font-size:calc(var(--fs)*.55);margin-top:6px;min-height:1.4em}
+.en-live{direction:ltr;text-align:left;color:#d6e2f0;font-size:calc(var(--fs)*.6);margin-top:2px;min-height:1.4em}
 .en-out{direction:ltr;text-align:left;font-size:calc(var(--fs)*1.05);font-weight:700;color:var(--acc);line-height:1.4;min-height:1.4em;margin:8px 0}
 .ar-in{font-size:18px;color:var(--soft);min-height:1.4em}
 textarea{width:100%;font:inherit;font-size:16px;background:#0f2033;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:60px;resize:vertical}
@@ -67,8 +67,8 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
     <div class="row">
       <label class="muted" for="src">صوت المقابِل من:</label>
       <select id="src">
-        <option value="mic">المايك (زوم شغّال على سماعات اللابتوب)</option>
-        <option value="share">صوت الشاشة أو التبويب (أنقى، ويشتغل مع السماعات)</option>
+        <option value="share">صوت تبويب بكروم (يوتيوب أو زوم ويب) — الأدق</option>
+        <option value="mic">المايك (الصوت طالع من السماعات) — أقل دقة</option>
       </select>
       <button id="startBtn" class="big go">▶ ابدئي الاستماع</button>
       <button id="pipBtn" title="نافذة صغيرة بتضل فوق زوم">⧉ نافذة عائمة</button>
@@ -80,6 +80,7 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
   <section class="live" id="livePanel">
     <h2>شو عم يقول (مترجم للعربي)</h2>
     <div id="arLive" class="ar-live wait">لسا ما بلّشنا…</div>
+    <div class="muted" style="margin-top:10px">اللي سمعته بالإنكليزي (إذا هاد غلط، المشكلة بالصوت مو بالترجمة):</div>
     <div id="enLive" class="en-live"></div>
   </section>
 
@@ -228,7 +229,7 @@ $('clearBtn').onclick = () => { $('hist').innerHTML = ''; };
 
 // ---------- recognition ----------
 let rec = null, mode = null, listening = false, shareTrack = null, shareStream = null;
-let seq = 0, debounceT = 0, lastWords = 0;
+
 
 function stopRec() { const r = rec; rec = null; if (r) { try { r.onend = null; r.abort(); } catch (e) {} } }
 
@@ -256,31 +257,39 @@ function begin(r, kind) {
   else r.start();
 }
 
+// We gather his words into a chunk and translate the whole chunk each time,
+// so Google sees full sentences with context instead of 3-word fragments.
+let buf = '', flushT = 0, liveT = 0, liveSeq = 0, lastLiveN = 0;
+const wc = t => (t.trim() ? t.trim().split(/\s+/).length : 0);
+function showAr(out) { $('arLive').classList.remove('wait'); $('arLive').textContent = out; }
 function onEn(e) {
   let interim = '';
   for (let i = e.resultIndex; i < e.results.length; i++) {
     const res = e.results[i], txt = res[0].transcript;
-    if (res.isFinal) finalEn(txt); else interim += txt;
+    if (res.isFinal) buf = (buf + ' ' + txt.trim()).trim(); else interim += txt;
   }
-  const words = interim.trim().split(/\s+/).length;
-  if (interim.trim()) $('enLive').textContent = interim;
-  if (interim.trim() && words !== lastWords) {
-    lastWords = words;
-    clearTimeout(debounceT);
-    const my = ++seq;
-    debounceT = setTimeout(async () => {
-      const out = await tr(interim, 'en', 'ar');
-      if (my === seq) { $('arLive').classList.remove('wait'); $('arLive').textContent = out; }
-    }, 350);
-  }
+  const cur = (buf + ' ' + interim).trim();
+  if (!cur) return;
+  $('enLive').textContent = cur;
+  const n = wc(cur);
+  if (n - lastLiveN >= 3 || (!interim && n !== lastLiveN)) { lastLiveN = n; schedLive(cur); }
+  clearTimeout(flushT);
+  if (wc(buf) >= 30 && !interim.trim()) flush();
+  else flushT = setTimeout(flush, 1500);   // he paused: close the sentence
 }
-async function finalEn(txt) {
-  txt = txt.trim(); if (!txt) return;
-  const my = ++seq; clearTimeout(debounceT); lastWords = 0;
-  $('enLive').textContent = txt;
-  const out = await tr(txt, 'en', 'ar');
-  if (my === seq) { $('arLive').classList.remove('wait'); $('arLive').textContent = out; }
-  addHist(out, txt, false);
+function schedLive(text) {
+  clearTimeout(liveT);
+  const my = ++liveSeq;
+  liveT = setTimeout(async () => { const out = await tr(text, 'en', 'ar'); if (my === liveSeq) showAr(out); }, 300);
+}
+async function flush() {
+  clearTimeout(flushT);
+  const text = buf.trim(); if (!text) return;
+  buf = ''; lastLiveN = 0; clearTimeout(liveT);
+  const my = ++liveSeq;
+  const out = await tr(text, 'en', 'ar');
+  if (my === liveSeq) { showAr(out); $('enLive').textContent = text; }
+  addHist(out, text, false);
 }
 
 // ---------- speaking English (TTS) ----------
@@ -361,7 +370,7 @@ async function getShare() {
 }
 
 $('startBtn').onclick = async () => {
-  if (listening) { listening = false; if (mode === 'en') { stopRec(); mode = null; } st('وقّفت الاستماع.', false); setBtns(); return; }
+  if (listening) { listening = false; flush(); if (mode === 'en') { stopRec(); mode = null; } st('وقّفت الاستماع.', false); setBtns(); return; }
   prepBuiltin();
   if ($('src').value === 'share') { if (!(await getShare())) return; }
   else if (shareStream) { shareStream.getTracks().forEach(t => t.stop()); shareStream = null; shareTrack = null; }
