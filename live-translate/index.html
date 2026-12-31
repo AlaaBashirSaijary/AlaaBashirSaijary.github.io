@@ -86,7 +86,7 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
   <section>
     <h2>جوابك: احكي عربي وبيطلع إنكليزي</h2>
     <div class="row">
-      <button id="talkBtn" class="big mine">🎤 احكي عربي</button>
+      <button id="talkBtn" class="big mine" title="اختصار: F2">🎤 احكي عربي</button>
       <select id="arLang" aria-label="لهجة التعرّف">
         <option value="ar-SY">عربي (سوريا)</option>
         <option value="ar-JO">عربي (الأردن)</option>
@@ -96,6 +96,22 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
       <button id="sayBtn" title="بيقرأ الإنكليزي بصوت">🔊 انطقيه</button>
       <button id="copyBtn">نسخ</button>
     </div>
+    <div class="row" style="margin-top:8px">
+      <label class="muted" for="speakMode">النطق:</label>
+      <select id="speakMode">
+        <option value="each">ينطق إنكليزي بعد كل جملة (أسرع)</option>
+        <option value="done">ينطق كل الجواب لما أضغط «خلصت»</option>
+        <option value="off">بدون نطق، بقرأه أنا</option>
+      </select>
+      <label class="muted" for="voice">الصوت:</label>
+      <select id="voice"></select>
+      <select id="rate" aria-label="سرعة النطق">
+        <option value="0.85">بطيء شوي</option>
+        <option value="1" selected>عادي</option>
+        <option value="1.12">أسرع</option>
+      </select>
+    </div>
+    <p class="muted" id="speakHint">زوم بيسمع الصوت الإنكليزي إذا طالع من سماعات اللابتوب والمايك شغّال، أو عبر كابل صوت وهمي (الشرح تحت).</p>
     <div id="enOut" class="en-out"></div>
     <div id="arIn" class="ar-in"></div>
     <textarea id="arText" placeholder="أو اكتبي جوابك بالعربي هون، وبتطلع ترجمته فوق فوراً"></textarea>
@@ -103,7 +119,7 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
 
   <div class="two">
     <section>
-      <h2>جمل جاهزة (اضغطي لتطلع كبيرة وتقريها)</h2>
+      <h2>جمل جاهزة (اضغطي، وبتنطق بالإنكليزي)</h2>
       <div class="phr" id="phr"></div>
     </section>
     <section>
@@ -120,6 +136,11 @@ kbd{background:#0a1522;border:1px solid var(--line);border-radius:6px;padding:0 
         <li><b>مع سماعات الأذن:</b> افتحي زوم من المتصفح بتبويب تاني (app.zoom.us)، واختاري هون «صوت الشاشة أو التبويب»، وبالنافذة اختاري تبويب زوم وعلّمي «مشاركة صوت التبويب».</li>
         <li><b>ويندوز مع تطبيق زوم:</b> اختاري «صوت الشاشة أو التبويب» ثم «الشاشة بأكملها» وعلّمي «مشاركة صوت النظام».</li>
         <li>حطي هالصفحة جنب زوم، أو اضغطي «نافذة عائمة» لتضل الترجمة فوق زوم.</li>
+      </ol>
+      <p><b>ليسمع المقابِل الإنكليزي:</b></p>
+      <ol>
+        <li><b>بدون تنزيل شي:</b> صوت زوم وصوت هالصفحة على سماعات اللابتوب، ومايك زوم شغّال. لما الصفحة تنطق، المايك بيلقط الصوت وبيوصله.</li>
+        <li><b>أنقى:</b> كابل صوت وهمي مجاني (VB-Cable على ويندوز أو BlackHole على ماك) بيدخّل صوت الصفحة على زوم كأنه مايك. بدها تنزيل على جهازك، فاسأليني عن خطواته.</li>
       </ol>
       <p class="muted">الترجمة الآلية بتغلط أحياناً، فإذا السؤال ما وضح استعملي جملة «Could you please repeat the question?».</p>
     </details>
@@ -255,13 +276,46 @@ async function finalEn(txt) {
   addHist(out, txt, false);
 }
 
+// ---------- speaking English (TTS) ----------
+let voices = [], speaking = 0, sayQ = Promise.resolve();
+function loadVoices() {
+  voices = speechSynthesis.getVoices().filter(v => /^en(-|_|$)/i.test(v.lang));
+  const pref = [/natural/i, /Google US English/i, /Aria|Jenny|Guy/i, /Google UK English/i, /Samantha|Daniel/i];
+  voices.sort((a, b) => score(b) - score(a));
+  function score(v) { const i = pref.findIndex(r => r.test(v.name)); return i < 0 ? 0 : 10 - i; }
+  const keep = localStorage.getItem('lt-voice');
+  $('voice').innerHTML = voices.map((v, i) => '<option value="' + i + '"' + (v.name === keep ? ' selected' : '') + '>' + esc(v.name.replace(/Microsoft |Google /, '')) + ' · ' + esc(v.lang) + '</option>').join('') || '<option>ما في أصوات إنكليزي</option>';
+}
+if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+$('voice').onchange = () => { const v = voices[$('voice').value]; if (v) try { localStorage.setItem('lt-voice', v.name); } catch (e) {} };
+function say(text) {
+  text = (text || '').trim();
+  if (!text || !('speechSynthesis' in window)) return Promise.resolve();
+  return sayQ = sayQ.then(() => new Promise(res => {
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices[$('voice').value]; if (v) u.voice = v;
+    u.lang = v ? v.lang : 'en-US'; u.rate = +$('rate').value;
+    speaking++; pauseEars();
+    let done = false;
+    const fin = () => { if (done) return; done = true; speaking--; setTimeout(resumeEars, 250); res(); };
+    u.onend = fin; u.onerror = fin;
+    setTimeout(fin, 4000 + text.length * 120);   // safety if onend never fires
+    speechSynthesis.speak(u);
+  }));
+}
+// while the page speaks, stop listening so we don't transcribe our own voice
+let pausedKind = null;
+function pauseEars() { if (rec && mode) { pausedKind = mode; stopRec(); } }
+function resumeEars() { if (speaking > 0 || !pausedKind) return; const k = pausedKind; pausedKind = null; if (k === 'ar' && mode === 'ar') startRec('ar'); else if (k === 'en' && listening && mode !== 'ar') startRec('en'); }
+
 // her Arabic
 let arFinal = '', arT = 0;
 function onAr(e) {
   let interim = '';
   for (let i = e.resultIndex; i < e.results.length; i++) {
     const res = e.results[i];
-    if (res.isFinal) arFinal += (arFinal ? ' ' : '') + res[0].transcript.trim(); else interim += res[0].transcript;
+    if (res.isFinal) { const seg = res[0].transcript.trim(); arFinal += (arFinal ? ' ' : '') + seg; if ($('speakMode').value === 'each' && seg) tr(seg, 'ar', 'en').then(say); }
+    else interim += res[0].transcript;
   }
   const all = (arFinal + ' ' + interim).trim();
   $('arIn').textContent = all;
@@ -311,11 +365,21 @@ $('startBtn').onclick = async () => {
   setBtns();
 };
 
-$('talkBtn').onclick = () => {
+$('talkBtn').onclick = async () => {
   if (mode === 'ar') {
-    stopRec(); mode = null;
-    if ($('arText').value.trim()) addHist($('arText').value.trim(), $('enOut').textContent, true);
-    if (listening) { startRec('en'); st('رجعت أسمع المقابِل…', true); } else st('جاهز.', false);
+    stopRec(); mode = null; pausedKind = null;
+    const arT2 = $('arText').value.trim();
+    if (listening) pausedKind = 'en';           // resume listening to him after speaking
+    setBtns();
+    if (arT2) {
+      clearTimeout(arT);
+      const en = await tr(arT2, 'ar', 'en');
+      $('enOut').textContent = en;
+      addHist(arT2, en, true);
+      if ($('speakMode').value === 'done') await say(en);
+    }
+    await sayQ;
+    if (listening && !rec) { pausedKind = null; startRec('en'); st('رجعت أسمع المقابِل…', true); } else if (!listening) st('جاهز.', false);
   } else {
     prepBuiltin();
     arFinal = ''; $('arText').value = ''; $('arIn').textContent = ''; $('enOut').textContent = '';
@@ -325,13 +389,10 @@ $('talkBtn').onclick = () => {
   setBtns();
 };
 
-$('sayBtn').onclick = () => {
-  const t = $('enOut').textContent.trim(); if (!t || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(t); u.lang = 'en-US'; u.rate = 0.85;
-  speechSynthesis.speak(u);
-};
+$('sayBtn').onclick = () => say($('enOut').textContent);
 $('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText($('enOut').textContent); $('copyBtn').textContent = 'انتسخ ✓'; setTimeout(() => $('copyBtn').textContent = 'نسخ', 1500); } catch (e) {} };
+
+document.addEventListener('keydown', e => { if (e.key === 'F2') { e.preventDefault(); $('talkBtn').click(); } });
 
 // ---------- ready phrases ----------
 const phrases = [
@@ -345,7 +406,7 @@ const phrases = [
   ['Could you explain what you mean?', 'ممكن توضّح شو قصدك؟']
 ];
 $('phr').innerHTML = phrases.map((p, i) => '<button data-i="' + i + '"><b>' + esc(p[0]) + '</b><small>' + esc(p[1]) + '</small></button>').join('');
-$('phr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const p = phrases[b.dataset.i]; $('enOut').textContent = p[0]; $('arText').value = p[1]; $('arIn').textContent = ''; });
+$('phr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const p = phrases[b.dataset.i]; $('enOut').textContent = p[0]; $('arText').value = p[1]; $('arIn').textContent = ''; if ($('speakMode').value !== 'off') say(p[0]); });
 
 // ---------- floating window ----------
 $('pipBtn').onclick = async () => {
