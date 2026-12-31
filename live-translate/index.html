@@ -248,7 +248,7 @@ function startRec(kind) {
   const r = new SR();
   r.lang = kind === 'en' ? 'en-US' : $('arLang').value;
   r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
-  r.onresult = ev => { D.results++; D.lastResult = Date.now(); (kind === 'en' ? onEn : onAr)(ev); };
+  r.onresult = ev => { D.results++; D.lastResult = Date.now(); D.stalls = 0; (kind === 'en' ? onEn : onAr)(ev); };
   r.onaudiostart = () => { D.rec = 'شغّال وعم يسمع'; };
   r.onspeechstart = () => { D.rec = 'سامع كلام'; };
   r.onspeechend = () => { D.rec = 'شغّال وعم يسمع'; };
@@ -361,7 +361,7 @@ function schedAr(text, ms) {
 $('arText').addEventListener('input', () => { arFinal = $('arText').value; $('arIn').textContent = ''; schedAr($('arText').value, 350); });
 
 // ---------- diagnostics: audio level + what the recognizer is doing ----------
-const D = { results: 0, lastResult: 0, rec: 'واقف', err: '', note: '', via: '', started: 0, loud: 0 };
+const D = { results: 0, lastResult: 0, rec: 'واقف', err: '', note: '', via: '', started: 0, loud: 0, stalls: 0, restarts: 0 };
 let useTrack = true, meterCtx = null, meterNode = null, micStream = null;
 async function startMeter() {
   try {
@@ -391,9 +391,25 @@ setInterval(() => {
   const since = D.lastResult ? Math.round((Date.now() - D.lastResult) / 1000) + ' ث' : 'ولا مرة';
   const src = D.via === 'track' ? 'صوت التبويب' : 'المايك';
   $('diag').innerHTML = 'المصدر: <b>' + src + '</b> · التعرّف: <b>' + esc(D.rec) + '</b> · آخر كلام انفهم: <b>' + since + '</b>' +
-    (cv ? ' · كروم ' + cv : '') + (D.err && D.err !== 'no-speech' ? ' · خطأ: <b>' + esc(D.err) + '</b>' : '') + (D.note ? ' · ' + esc(D.note) : '');
-  // watchdog: tab audio is arriving but Chrome understands nothing -> switch to the mic
+    (D.restarts ? ' · إعادة تشغيل: ' + D.restarts : '') + (cv ? ' · كروم ' + cv : '') + (D.err && D.err !== 'no-speech' ? ' · خطأ: <b>' + esc(D.err) + '</b>' : '') + (D.note ? ' · ' + esc(D.note) : '');
   const up = Date.now() - D.started;
+  // watchdog 1: sound is arriving but Chrome's recognizer has gone silent -> restart it.
+  // Chrome sometimes stops sending results without ending the session.
+  if (mode === 'en' && listening && D.loud && Date.now() - D.loud < 3000) {
+    const quiet = Date.now() - Math.max(D.lastResult, D.started);
+    if (quiet > 6000) {
+      D.stalls++; D.restarts++; D.started = Date.now();
+      flush();
+      if (D.via === 'track' && D.stalls >= 3) {
+        useTrack = false; D.stalls = 0;
+        D.note = 'صوت التبويب ما عم ينفهم بكروم عندك، رجعت للمايك. شغّلي الصوت على السماعات';
+        $('src').value = 'mic'; startMeter();
+      }
+      startRec('en');
+      return;
+    }
+  }
+  // watchdog 2: tab audio is arriving but Chrome understands nothing at all -> switch to the mic
   if (mode === 'en' && D.via === 'track' && up > 9000 && D.results === 0 && D.loud) {
     useTrack = false; D.note = 'كروم عندك ما عم يفهم صوت التبويب مباشرة، رجعت للمايك. شغّلي الصوت على السماعات';
     D.started = Date.now(); startRec('en'); startMeter();
@@ -433,12 +449,21 @@ $('startBtn').onclick = async () => {
   if ($('src').value === 'share') { if (!(await getShare())) return; }
   else if (shareStream) { shareStream.getTracks().forEach(t => t.stop()); shareStream = null; shareTrack = null; }
   listening = true; useTrack = true;
-  Object.assign(D, { results: 0, lastResult: 0, err: '', note: '', loud: 0, started: Date.now(), rec: 'عم يبلّش' });
+  Object.assign(D, { results: 0, lastResult: 0, err: '', note: '', loud: 0, started: Date.now(), rec: 'عم يبلّش', stalls: 0, restarts: 0 });
   startRec('en');
   startMeter();
   st(shareTrack ? 'عم أسمع صوت الشاشة وترجم…' : 'عم أسمع من المايك وترجم…', true);
   $('arLive').textContent = 'عم أسمع… خلّيه يحكي.';
   setBtns();
+};
+
+$('src').onchange = async () => {
+  if (!listening) return;
+  if ($('src').value === 'mic') { useTrack = false; D.note = ''; }
+  else { if (!(await getShare())) { $('src').value = 'mic'; return; } useTrack = true; }
+  Object.assign(D, { results: 0, lastResult: 0, err: '', loud: 0, started: Date.now(), stalls: 0 });
+  if (mode === 'en') startRec('en');
+  startMeter();
 };
 
 $('talkBtn').onclick = async () => {
